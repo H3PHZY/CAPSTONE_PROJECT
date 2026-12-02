@@ -20,11 +20,17 @@ class IsListingOwnerOrPublicReadOnly(permissions.BasePermission):
             if obj.status == ListingStatus.LIVE:
                 return True
             return request.user.is_authenticated and obj.seller == request.user
-        return (
-            request.user.is_authenticated
-            and obj.seller == request.user
-            and obj.status in (ListingStatus.DRAFT, ListingStatus.LIVE)
-        )
+        if not (request.user.is_authenticated and obj.seller == request.user):
+            return False
+        if obj.status in (ListingStatus.DRAFT, ListingStatus.LIVE):
+            return True
+        if obj.status == ListingStatus.RESERVED:
+            return (
+                request.method == 'PATCH'
+                and isinstance(request.data, dict)
+                and set(request.data.keys()) == {'price_ngn'}
+            )
+        return False
 
 class CanDeleteListing(permissions.BasePermission):
     """

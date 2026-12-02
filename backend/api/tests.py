@@ -1559,3 +1559,66 @@ class EcoLoopAPITestCase(TestCase):
         txn = Transaction.objects.filter(listing=listing, buyer=self.buyer).first()
         self.assertIsNotNone(txn)
         self.assertEqual(txn.status, TransactionStatus.INTEREST)
+
+    def test_mobileclip_classifies_distinct_materials_and_flags_non_waste(self):
+        """Test that local MobileCLIP2-S0 distinguishes materials and flags non-waste images."""
+        from api.classify import classify_image_bytes
+
+        project_root = Path(__file__).resolve().parents[2]
+        plastic_path = project_root / "public" / "assets" / "listings" / "plastic-1.jpeg"
+        metal_path = project_root / "public" / "assets" / "listings" / "metal-2.jpeg"
+        wood_path = project_root / "public" / "assets" / "listings" / "wood-1.jpeg"
+
+        plastic_res = classify_image_bytes(plastic_path.read_bytes())
+        metal_res = classify_image_bytes(metal_path.read_bytes())
+        wood_res = classify_image_bytes(wood_path.read_bytes())
+
+        self.assertEqual(plastic_res["material"], MaterialCategory.PLASTIC)
+        self.assertEqual(metal_res["material"], MaterialCategory.METAL)
+        self.assertEqual(wood_res["material"], MaterialCategory.BIODEGRADABLE)
+        self.assertFalse(plastic_res.get("notWaste"))
+
+        from io import BytesIO
+        from PIL import Image
+        blank_buf = BytesIO()
+        Image.new("RGB", (256, 256), (140, 145, 150)).save(blank_buf, format="JPEG")
+        blank_res = classify_image_bytes(blank_buf.getvalue())
+        self.assertTrue(blank_res.get("notWaste"))
+        self.assertTrue(blank_res["lowConfidence"])
+
+    def test_seller_can_update_negotiated_price_on_reserved_listing(self):
+        """Test that seller price updates sync to unpaid transactions and Paystack checkout."""
+        listing = Listing.objects.create(
+            seller=self.seller,
+            title="HDPE drums",
+            material=MaterialCategory.PLASTIC,
+            weight_kg=Decimal("100.00"),
+            price_ngn=Decimal("50000.00"),
+            status=ListingStatus.RESERVED,
+        )
+        txn = Transaction.objects.create(
+            listing=listing,
+            buyer=self.buyer,
+            seller=self.seller,
+            status=TransactionStatus.RESERVED,
+            amount_ngn=Decimal("50000.00"),
+        )
+
+        self.client.force_authenticate(user=self.seller)
+        res = self.client.patch(
+            f"/api/listings/{listing.id}/",
+            {"price_ngn": "42000.00"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        txn.refresh_from_db()
+        self.assertEqual(txn.amount_ngn, Decimal("42000.00"))
+
+        self.client.force_authenticate(user=self.buyer)
+        init_res = self.client.post(
+            "/api/pay/initialize/",
+            {"listingId": str(listing.id)},
+            format="json",
+        )
+        self.assertEqual(init_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(init_res.data["amountKobo"], 4200000)

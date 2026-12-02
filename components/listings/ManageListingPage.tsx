@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/lib/auth-context";
 import { PICKUP_LOCATIONS } from "@/lib/data";
 import { uploadListingPhoto } from "@/lib/listing-photos";
+import { djangoListings } from "@/lib/django-api";
 import {
   deleteOwnedListing,
   fetchOwnedListing,
@@ -192,18 +193,23 @@ export function ManageListingPage({ id }: ManageListingPageProps) {
 
     setSaving(true);
     try {
-      const updated = await updateOwnedListing(id, {
-        title,
-        weightKg,
-        priceNgn,
-        photoUrl: coverUrl,
-        photoUrls: extraUrls,
-        zone,
-      });
-      const photos = listingPhotoGallery(updated);
-      setCoverUrl(photos[0] ?? null);
-      setExtraUrls(photos.slice(1));
-      setMsg("Listing updated.");
+      if (status === "Reserved") {
+        await djangoListings.update(id, { price_ngn: priceNgn });
+        setMsg("Agreed price updated.");
+      } else {
+        const updated = await updateOwnedListing(id, {
+          title,
+          weightKg,
+          priceNgn,
+          photoUrl: coverUrl,
+          photoUrls: extraUrls,
+          zone,
+        });
+        const photos = listingPhotoGallery(updated);
+        setCoverUrl(photos[0] ?? null);
+        setExtraUrls(photos.slice(1));
+        setMsg("Listing updated.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save listing");
     } finally {
@@ -320,8 +326,8 @@ export function ManageListingPage({ id }: ManageListingPageProps) {
                   className="input input--mono"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
-                  disabled={status === "Reserved" || status === "Sold"}
-                  placeholder="52,000"
+                  disabled={status === "Sold"}
+                  placeholder="e.g. 50,000"
                 />
               </div>
             </div>
@@ -354,7 +360,7 @@ export function ManageListingPage({ id }: ManageListingPageProps) {
               type="submit"
               className="btn btn-primary"
               disabled={
-                saving || uploading || deleting || status === "Reserved" || status === "Sold"
+                saving || uploading || deleting || status === "Sold"
               }
             >
               {saving ? "Saving…" : "Save changes"}

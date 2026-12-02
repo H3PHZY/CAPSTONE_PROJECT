@@ -28,6 +28,9 @@ type AiAlt = { label: string; pct: number };
 
 type ClassifyResponse = {
   material: MaterialCategory;
+  recognized?: boolean;
+  notWaste?: boolean;
+  warning?: string;
   confidence: number;
   confidencePct: number;
   alternatives: { label: MaterialCategory; pct: number }[];
@@ -43,8 +46,10 @@ export function QuickListingPage() {
   const [aiLabel, setAiLabel] = useState<MaterialCategory>("Metal");
   const [aiConfidence, setAiConfidence] = useState(0);
   const [aiAlts, setAiAlts] = useState<AiAlt[]>([]);
-  const [aiModelId, setAiModelId] = useState("hf-endpoint");
+  const [aiModelId, setAiModelId] = useState("mobileclip2-s0-onnx");
   const [aiLowConfidence, setAiLowConfidence] = useState(false);
+  const [aiNotWaste, setAiNotWaste] = useState(false);
+  const [aiWarning, setAiWarning] = useState<string | null>(null);
   const [classifying, setClassifying] = useState(false);
   const [override, setOverride] = useState<MaterialCategory>("Metal");
   const [overridden, setOverridden] = useState(false);
@@ -135,12 +140,15 @@ export function QuickListingPage() {
       setAiAlts(
         (data.alternatives ?? []).map((a) => ({ label: a.label, pct: a.pct }))
       );
-      setAiModelId(data.modelId || "hf-endpoint");
+      setAiModelId(data.modelId || "mobileclip2-s0-onnx");
       setAiLowConfidence(Boolean(data.lowConfidence));
+      setAiNotWaste(Boolean(data.notWaste));
+      setAiWarning(data.warning ?? null);
       setOverride(data.material);
-      setOverridden(false);
+      setOverridden(Boolean(data.notWaste));
       setTitle((prev) => {
         if (prev.trim()) return prev;
+        if (data.notWaste) return "";
         const hints: Record<MaterialCategory, string> = {
           Plastic: "Plastic scrap, mixed grades",
           Glass: "Broken glass cullet, mixed",
@@ -157,6 +165,8 @@ export function QuickListingPage() {
       setAiConfidence(0);
       setAiAlts([]);
       setAiLowConfidence(true);
+      setAiNotWaste(false);
+      setAiWarning(null);
       setAiModelId("manual");
       // Don't force Metal — leave category for the seller to confirm
       setOverride("Biodegradable");
@@ -295,7 +305,32 @@ export function QuickListingPage() {
       return;
     }
     setUploadError(null);
-    const publishLocation = getPublishLocation(location, pickup);
+    let resolvedLocation = location;
+    if (
+      resolvedLocation.address.trim() &&
+      (resolvedLocation.lat == null || resolvedLocation.lng == null)
+    ) {
+      try {
+        const params = new URLSearchParams({
+          address: resolvedLocation.address.trim(),
+        });
+        const geoRes = await fetch(`/api/geocode?${params}`);
+        if (geoRes.ok) {
+          const geo = (await geoRes.json()) as SelectedLocation;
+          if (geo.lat != null && geo.lng != null) {
+            resolvedLocation = {
+              address: geo.address || resolvedLocation.address,
+              lat: geo.lat,
+              lng: geo.lng,
+            };
+            setLocation(resolvedLocation);
+          }
+        }
+      } catch {
+        // Fall back to pickup zone below if geocoding fails
+      }
+    }
+    const publishLocation = getPublishLocation(resolvedLocation, pickup);
     setLocationNotice(
       !publishLocation.usedZoneDefault || !location.address.trim()
         ? null
@@ -479,7 +514,9 @@ export function QuickListingPage() {
                 >
                   <div className="detect-box">
                     <span className="detect-label">
-                      {aiLabel.toLowerCase()} {aiConfidence || "—"}%
+                      {aiNotWaste
+                        ? "unrecognized — pick category"
+                        : `${aiLabel.toLowerCase()} ${aiConfidence || "—"}%`}
                     </span>
                   </div>
                   <button
@@ -492,19 +529,23 @@ export function QuickListingPage() {
                 </div>
 
                 <div className="ai-result">
-                  <div className="ai-result-icon">{aiConfidence > 0 ? "✓" : "!"}</div>
+                  <div className="ai-result-icon">{aiNotWaste || aiConfidence <= 0 ? "!" : "✓"}</div>
                   <div>
                     <div className="ai-result-title">
-                      {aiConfidence > 0
-                        ? `${aiLabel} detected — ${aiConfidence}% confidence`
-                        : "Pick a category below — AI result unavailable"}
+                      {aiNotWaste
+                        ? "Not recognized as industrial waste — select category manually"
+                        : aiConfidence > 0
+                          ? `${aiLabel} detected — ${aiConfidence}% confidence`
+                          : "Pick a category below — AI result unavailable"}
                     </div>
                     <div className="ai-result-meta">
-                      {aiConfidence <= 0
-                        ? "AI could not classify this photo — confirm the category below"
-                        : aiLowConfidence
-                          ? "Low confidence — please confirm or override"
-                          : `Classified with ${aiModelId}`}
+                      {aiNotWaste
+                        ? aiWarning || "Please upload a clearer waste photo or confirm the category below"
+                        : aiConfidence <= 0
+                          ? "AI could not classify this photo — confirm the category below"
+                          : aiLowConfidence
+                            ? "Low confidence — please confirm or override"
+                            : `Classified with ${aiModelId}`}
                     </div>
                   </div>
                 </div>

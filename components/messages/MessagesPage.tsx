@@ -48,6 +48,9 @@ export function MessagesPage() {
   const [loadedInboxUserId, setLoadedInboxUserId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
+  const [editingPrice, setEditingPrice] = useState(false);
+  const [priceDraft, setPriceDraft] = useState("");
+  const [savingPrice, setSavingPrice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [txnResult, setTxnResult] = useState<{
     key: string;
@@ -450,6 +453,36 @@ export function MessagesPage() {
     }
   }
 
+  async function onSaveNegotiatedPrice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!active || !parties) return;
+    const parsed = parsePriceNgn(priceDraft);
+    if (parsed == null || parsed <= 0) {
+      setError("Enter a valid price in Naira.");
+      return;
+    }
+    setSavingPrice(true);
+    setError(null);
+    try {
+      await djangoListings.update(active.listingId, { price_ngn: parsed });
+      const view = await getPairTransactionView(
+        active.listingId,
+        parties.buyerId,
+        parties.sellerId
+      );
+      setTxnResult({
+        key: `${active.key}:${parties.buyerId}:${parties.sellerId}`,
+        view,
+      });
+      setEditingPrice(false);
+      await pushMsg(`Updated price for this exchange: ₦${Math.round(parsed).toLocaleString("en-NG")}`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update price.");
+    } finally {
+      setSavingPrice(false);
+    }
+  }
+
   if (!ready || loading) {
     return (
       <div className="page-shell page-shell--msgs">
@@ -601,6 +634,20 @@ export function MessagesPage() {
                     </button>
                   ) : null}
 
+                  {isSeller && !txn?.paidAt && status !== "Completed" ? (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => {
+                        const current = txn?.amountNgn || txn?.listingPrice;
+                        setPriceDraft(current ? String(Math.round(Number(current))) : "");
+                        setEditingPrice((prev) => !prev);
+                      }}
+                    >
+                      Update price
+                    </button>
+                  ) : null}
+
                   {isSeller && canComplete ? (
                     <button
                       type="button"
@@ -617,6 +664,39 @@ export function MessagesPage() {
                   ) : null}
                 </div>
               </div>
+
+              {editingPrice && isSeller && !txn?.paidAt && status !== "Completed" ? (
+                <form
+                  onSubmit={(e) => void onSaveNegotiatedPrice(e)}
+                  className="msgs-pay-hint"
+                  style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+                >
+                  <label htmlFor="negotiated-price-input" style={{ fontWeight: 600 }}>
+                    Agreed price (₦):
+                  </label>
+                  <input
+                    id="negotiated-price-input"
+                    className="input input--mono"
+                    style={{ width: 150, padding: "6px 10px" }}
+                    value={priceDraft}
+                    onChange={(e) => setPriceDraft(e.target.value)}
+                    placeholder="e.g. 45000"
+                    disabled={savingPrice}
+                    required
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingPrice}>
+                    {savingPrice ? "Saving…" : "Save price"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setEditingPrice(false)}
+                    disabled={savingPrice}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : null}
 
               {txn?.paidAt || status === "Completed" ? (
                 <div className="msgs-pay-hint">
